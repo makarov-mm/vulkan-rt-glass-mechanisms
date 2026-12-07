@@ -4,12 +4,16 @@
 
 // Monte Carlo path tracing: the renderer used once the mechanism rests.
 // The image converges over a few seconds, and what Whitted ray tracing
-// cannot compute appears: caustics focused through the glass parts, indirect
-// light, colour bleeding.
+// cannot compute appears: the soft light of the ceiling panels, indirect
+// light, colour bleeding -- and, as an option, true caustics.
 //  - diffuse surfaces bounce with cosine-weighted importance sampling, which
 //    gives full global illumination (colour bleeding, indirect light);
-//  - direct light uses next event estimation toward the spherical area light,
-//    combined with BSDF sampling by multiple importance sampling (power heuristic);
+//  - direct light uses next event estimation toward the bulb and the ceiling
+//    panels, combined with BSDF sampling by multiple importance sampling
+//    (power heuristic);
+//  - light through glass: by default a transmissive shadow ray (clean at once);
+//    with true caustics on, the paths have to find the bulb through the glass
+//    themselves -- physically right, and noisy for a long time;
 //  - the mirror lobe is chosen stochastically with probability `reflectivity`;
 //  - glass: stochastic dispersive Fresnel (shared with the Whitted renderer);
 //  - Russian roulette terminates long paths without bias.
@@ -50,10 +54,19 @@ float powerHeuristic(float a, float b) {
     return a2 / max(a2 + b * b, 1e-8);
 }
 
-// Next event estimation at the current payload hit, MIS-weighted against the
-// cosine BSDF pdf. P = offset hit point.
-vec3 sampleDirectLight(vec3 N, vec3 P, vec3 albedo, inout uint seed) {
-    vec3  toLight = ubo.light.xyz - payload.hitPos;
+// Does glass let direct light through (see lightVisibility), or are shadow
+// rays stopped by it and the light left to find its way as a true caustic?
+bool trueCaustics() { return ubo.options.x != 0u; }
+
+vec3 neeVisibility(vec3 P, vec3 L, float tmax) {
+    if (trueCaustics()) return vec3(1.0 - traceShadow(P, L, tmax, MASK_ALL));
+    return lightVisibility(P, L, tmax);
+}
+
+// Next event estimation toward the bulb from P (normal N), MIS-weighted
+// against the cosine BSDF pdf. Clobbers `payload`.
+vec3 sampleLamp(vec3 N, vec3 P, vec3 albedo, inout uint seed) {
+    vec3  toLight = ubo.light.xyz - P;
     float dist    = length(toLight);
     float radius  = ubo.light.w;
     if (dist <= radius * 1.01) return vec3(0.0);
@@ -64,13 +77,44 @@ vec3 sampleDirectLight(vec3 N, vec3 P, vec3 albedo, inout uint seed) {
 
     vec3  Ls    = sampleCone(toLight / dist, cosMax, rnd(seed), rnd(seed));
     float cosNL = dot(N, Ls);
-    if (cosNL <= 0.0 || traceShadow(P, Ls, dist - radius * 1.001, MASK_ALL) >= 0.5) return vec3(0.0);
+    if (cosNL <= 0.0) return vec3(0.0);
 
     // Le * f_d * cos / pdf, weighted against the BSDF pdf of the same direction.
     vec3  Le = ubo.lightColor.rgb * ubo.lightColor.w;
     float w  = powerHeuristic(pdfL, cosNL / PI);
-    return (albedo / PI) * Le * cosNL / pdfL * w;
+    return (albedo / PI) * Le * cosNL / pdfL * w * neeVisibility(P, Ls, dist - radius * 1.001);
 }
+
+// Solid-angle pdf of sampling the ceiling panels in a direction that reaches
+// one of them after `dist`: a uniform point on a uniformly chosen panel.
+float panelSolidAnglePdf(float dist, vec3 dir) {
+    return dist * dist / max(ubo.panel.z * ubo.panel.y * abs(dir.y), 1e-6);
+}
+
+// Next event estimation toward the ceiling panels. They are the room's fill
+// light: sampled directly, every diffuse surface gets a clean estimate of it
+// instead of waiting for a bounce ray to wander into a panel.
+vec3 samplePanels(vec3 N, vec3 P, vec3 albedo, inout uint seed) {
+    int   count = int(ubo.panel.z);
+    vec4  rect  = ubo.panelRect[min(int(rnd(seed) * float(count)), count - 1)];
+    vec3  Q     = vec3(mix(rect.x, rect.z, rnd(seed)), ubo.panel.x, mix(rect.y, rect.w, rnd(seed)));
+
+    vec3  toQ   = Q - P;
+    float dist  = length(toQ);
+    vec3  L     = toQ / dist;
+    float cosNL = dot(N, L);
+    if (cosNL <= 0.0 || L.y <= 1e-3) return vec3(0.0);   // behind the surface, or above the (downward-facing) panel
+
+    float pdf = panelSolidAnglePdf(dist, L);
+    vec3  Le  = ubo.panelColor.rgb * ubo.panelColor.w;
+    float w   = powerHeuristic(pdf, cosNL / PI);
+    return (albedo / PI) * Le * cosNL / pdf * w * neeVisibility(P, L, dist * 0.999);
+}
+
+// How an emitter counts when the path itself runs into it.
+const int EMITTER_FULL  = 0;   // nothing sampled it for this vertex (camera ray, mirror, glass reflection)
+const int EMITTER_MIS   = 1;   // after a diffuse bounce: weighted against that vertex's next event estimation
+const int EMITTER_NEVER = 2;   // behind glass after a diffuse bounce: the transmissive shadow ray already brought it
 
 vec3 renderSample(inout uint seed, int sampleIdx, int spp) {
     vec2 jitter = vec2(rnd(seed), rnd(seed)) - 0.5;
@@ -78,16 +122,17 @@ vec3 renderSample(inout uint seed, int sampleIdx, int spp) {
     vec3 dir    = cameraDir(vec2(gl_LaunchIDEXT.xy) + 0.5 + jitter);
 
     int   maxBounces = int(ubo.frame.w);
-    float emission   = ubo.lightColor.w;
+    bool  caustics   = trueCaustics();
 
     vec3 color      = vec3(0.0);
     vec3 throughput = vec3(1.0);
 
-    // MIS bookkeeping: was the previous bounce specular (mirror / glass), and
-    // if it was a diffuse BSDF sample, its pdf and origin vertex.
-    bool  lastSpecular = true;   // the camera ray counts as specular: the light is seen directly
-    float lastBsdfPdf  = 0.0;
-    vec3  lastOrigin   = origin;
+    // MIS bookkeeping (see EMITTER_*), and the pdf of the last diffuse BSDF
+    // sample with the vertex it left from.
+    int   emitter     = EMITTER_FULL;
+    bool  hadDiffuse  = false;
+    float lastBsdfPdf = 0.0;
+    vec3  lastOrigin  = origin;
 
     // Hero wavelength + stratified first Fresnel decision, as in the Whitted renderer.
     int   hero      = sampleIdx % 3;
@@ -108,15 +153,14 @@ vec3 renderSample(inout uint seed, int sampleIdx, int spp) {
         vec3 N   = normalize(payload.normal);
         int  mat = int(payload.matId + 0.5);
 
-        // ---- Ceiling panel: NEE never samples it, so the path collects it in full ----
-        if (mat == MAT_PANEL) { color += throughput * payload.albedo * payload.reflectivity; break; }
-
-        // ---- The lamp hit by the path itself ----
-        if (mat == MAT_LAMP) {
-            vec3 Le = payload.albedo * emission;
-            // After a specular bounce NEE could not have found this light: count it
-            // in full. After a diffuse bounce, MIS-weight against that vertex's NEE.
-            float w = lastSpecular ? 1.0 : powerHeuristic(lastBsdfPdf, lightSolidAnglePdf(lastOrigin));
+        // ---- An emitter hit by the path itself ----
+        if (mat == MAT_LAMP || mat == MAT_PANEL) {
+            bool  lamp = mat == MAT_LAMP;
+            vec3  Le   = lamp ? payload.albedo * ubo.lightColor.w : payload.albedo * payload.reflectivity;
+            float w    = 1.0;
+            if (emitter == EMITTER_NEVER) w = 0.0;
+            if (emitter == EMITTER_MIS)
+                w = powerHeuristic(lastBsdfPdf, lamp ? lightSolidAnglePdf(lastOrigin) : panelSolidAnglePdf(payload.t, dir));
             color += throughput * Le * w;
             break;
         }
@@ -125,28 +169,40 @@ vec3 renderSample(inout uint seed, int sampleIdx, int spp) {
             float u = fresFresh ? fresU : rnd(seed);
             fresFresh = false;
             glassScatter(N, hero, true, u, origin, dir, throughput, dispersed);
-            lastSpecular = true;
+
+            // A reflection off glass is a mirror bounce: only the path can
+            // find the light there. Light *through* glass, seen from a diffuse
+            // surface, has already been brought by the transmissive shadow
+            // rays of that surface -- unless true caustics are on, in which
+            // case this path is the only one that brings it.
+            bool refracted = dot(dir, N) < 0.0;
+            if (refracted && hadDiffuse && !caustics) emitter = EMITTER_NEVER;
+            else if (emitter != EMITTER_NEVER)        emitter = EMITTER_FULL;
         } else {
             // ---- Solid: diffuse + stochastic mirror lobe ----
+            // (Next event estimation traces rays of its own: take what is
+            // needed from the payload first.)
             vec3  albedo = surfaceAlbedo(N, dir, pathLen);
-            vec3  P      = payload.hitPos + N * EPS;
+            vec3  hitPos = payload.hitPos;
+            vec3  P      = hitPos + N * EPS;
             float refl   = clamp(payload.reflectivity, 0.0, 1.0);
 
             // Mirror with probability refl, diffuse otherwise; the 1/prob factor
             // cancels the lobe weight, so throughput passes through or takes the albedo.
             if (rnd(seed) < refl) {
-                dir          = reflect(dir, N);
-                origin       = P;
-                lastSpecular = true;
+                dir    = reflect(dir, N);
+                origin = P;
+                if (emitter != EMITTER_NEVER) emitter = EMITTER_FULL;
             } else {
-                color += throughput * sampleDirectLight(N, P, albedo, seed);
+                color += throughput * (sampleLamp(N, P, albedo, seed) + samplePanels(N, P, albedo, seed));
 
                 // Indirect bounce: f_d * cos / pdf = (albedo/PI) * cos / (cos/PI) = albedo.
                 vec3 wi = sampleCosineHemisphere(N, seed);
-                lastBsdfPdf  = max(dot(N, wi), 0.0) / PI;
-                lastOrigin   = payload.hitPos;
-                lastSpecular = false;
-                throughput  *= albedo;
+                lastBsdfPdf = max(dot(N, wi), 0.0) / PI;
+                lastOrigin  = hitPos;
+                emitter     = EMITTER_MIS;
+                hadDiffuse  = true;
+                throughput *= albedo;
                 dir    = wi;
                 origin = P;
             }
@@ -154,7 +210,7 @@ vec3 renderSample(inout uint seed, int sampleIdx, int spp) {
 
         // ---- Russian roulette ----
         if (bounce >= 3) {
-            float p = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
+            float p = clamp(maxComponent(throughput), 0.05, 0.95);
             if (rnd(seed) >= p) break;
             throughput /= p;
         }

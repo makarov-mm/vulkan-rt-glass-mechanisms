@@ -169,7 +169,7 @@ void App::createToolbar(HINSTANCE hInst) {
     // One push-like radio button per mechanism: the pressed one is on stage.
     for (std::size_t i = 0; i < mechanisms_.size(); ++i) {
         const std::wstring name(mechanisms_[i]->name());
-        button(ID_MECHANISM_BASE + static_cast<int>(i), name.c_str(), 128,
+        button(ID_MECHANISM_BASE + static_cast<int>(i), name.c_str(), 112,
                BS_AUTORADIOBUTTON | BS_PUSHLIKE | (i == 0 ? WS_GROUP : 0));
     }
     separator();
@@ -178,10 +178,11 @@ void App::createToolbar(HINSTANCE hInst) {
     button(ID_SLOWER, L"Slower", 60);
     button(ID_FASTER, L"Faster", 60);
     separator();
-    variantButton_  = button(ID_VARIANT, L"", 112);
+    variantButton_  = button(ID_VARIANT, L"", 104);
     separator();
-    rendererButton_ = button(ID_RENDERER, L"", 176);
-    denoiserButton_ = button(ID_DENOISER, L"", 104);
+    rendererButton_ = button(ID_RENDERER, L"", 160);
+    denoiserButton_ = button(ID_DENOISER, L"", 100);
+    causticsButton_ = button(ID_CAUSTICS, L"", 96);
 
     refreshToolbar();
 }
@@ -200,6 +201,7 @@ void App::refreshToolbar() {
                                   : choice_ == RendererChoice::RayTracing ? L"Renderer: ray tracing"
                                                                           : L"Renderer: path tracing");
     SetWindowTextW(denoiserButton_, denoise_ ? L"Denoiser: on" : L"Denoiser: off");
+    SetWindowTextW(causticsButton_, caustics_ ? L"Caustics: on" : L"Caustics: off");
 }
 
 void App::onCommand(int id) {
@@ -214,6 +216,7 @@ void App::onCommand(int id) {
         case ID_VARIANT:  nextVariant();                  break;
         case ID_RENDERER: nextRenderer();                 break;
         case ID_DENOISER: toggleDenoiser();               break;
+        case ID_CAUSTICS: toggleCaustics();               break;
         default:          break;
         }
     }
@@ -245,6 +248,7 @@ void App::onKeyDown(WPARAM key, LPARAM flags) {
     case 'M':       nextVariant();    break;
     case 'T':       nextRenderer();   break;
     case 'D':       toggleDenoiser(); break;
+    case 'C':       toggleCaustics(); break;
     default:        break;
     }
 }

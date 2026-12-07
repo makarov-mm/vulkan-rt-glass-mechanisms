@@ -57,7 +57,7 @@
     </PreBuildEvent>
     <PostBuildEvent>
       <Command>if not exist "$(OutDir)shaders" mkdir "$(OutDir)shaders"
-xcopy /Y /D "$(ProjectDir)shaders\*.spv" "$(OutDir)shaders\"</Command>
+copy /Y "$(ProjectDir)shaders\*.spv" "$(OutDir)shaders\" &gt;nul</Command>
       <Message>Copying shaders next to the executable...</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>

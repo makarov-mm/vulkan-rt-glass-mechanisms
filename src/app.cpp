@@ -121,6 +121,7 @@ void App::drawFrame() {
         .sceneChanged        = sceneChanged,
         .restartAccumulation = restart,
         .denoise             = denoise_,
+        .caustics            = caustics_,
     });
 
     const std::array<VkImage, 1> output{ renderer_->output() };
@@ -180,5 +181,11 @@ void App::nextRenderer() {
 
 void App::toggleDenoiser() {
     denoise_ = !denoise_;
+    refreshToolbar();
+}
+
+void App::toggleCaustics() {
+    caustics_   = !caustics_;
+    resetAccum_ = true;   // a different estimator: start over
     refreshToolbar();
 }

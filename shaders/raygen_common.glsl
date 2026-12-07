@@ -17,6 +17,10 @@ layout(binding = 2, set = 0) uniform FrameUniforms {   // FrameUniforms in src/g
     vec4  lightColor;   // rgb = tint, w = emitted radiance (HDR)
     uvec4 frame;        // x = accumulated frame index (0 while anything moves), y = free-running,
                         // z = samples per frame, w = max path length
+    vec4  panelRect[2]; // ceiling panels (facing down): (x0, z0, x1, z1) each
+    vec4  panel;        // x = height (world y), y = area of one panel, z = panel count
+    vec4  panelColor;   // rgb = tint, w = emitted radiance (HDR)
+    uvec4 options;      // x = 1: true caustics in the path tracer
 } ubo;
 layout(binding = 5, set = 0, rgba32f) uniform image2D accumImage;   // rgb = running mean, a = sample count
 layout(binding = 6, set = 0, rgba32f) uniform image2D histImage;    // xyz = previous primary hit, w = glass signature
@@ -189,6 +193,24 @@ float glassFresnel(vec3 N, vec3 dir) {
 
 // Tint a ray picks up each time it crosses a glass surface (coloured glass).
 vec3 glassTint(vec3 albedo) { return mix(vec3(1.0), albedo, 0.65); }
+
+// How much of a light's radiance reaches P along L over the distance tmax.
+// Opaque parts block it. Glass does not: following the light through glass
+// properly means finding caustic paths, which no shadow ray can do, so the
+// classic stand-in is a transmissive shadow -- the nearest glass part tints
+// the light as if it went straight through one pane (two surface crossings).
+// Clobbers `payload`.
+const float PANE_LOSS = 0.80;   // Fresnel loss and the light refracted away
+
+vec3 lightVisibility(vec3 P, vec3 L, float tmax) {
+    traceClosest(P, L, tmax, MASK_ALL);
+    if (payload.t < 0.0) return vec3(1.0);                      // the usual case: one ray
+    if (int(payload.matId + 0.5) != MAT_GLASS) return vec3(0.0);
+    vec3 tint = glassTint(payload.albedo);
+    return tint * tint * PANE_LOSS * (1.0 - traceShadow(P, L, tmax, MASK_OPAQUE));
+}
+
+float maxComponent(vec3 v) { return max(v.r, max(v.g, v.b)); }
 
 // ---------------------------------------------------------------------------
 //  Dispersive Fresnel glass (hero wavelength). Reflects or refracts the ray at

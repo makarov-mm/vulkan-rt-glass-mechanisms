@@ -15,8 +15,8 @@ with hardware ray tracing (`VK_KHR_ray_tracing_pipeline`): a planetary
 gearset, a spur gear train, a slider-crank and a Geneva drive, standing on an
 optical breadboard in a laboratory. Every gear is a true involute profile,
 every pose is exact kinematics, and every pixel is traced: dispersive Fresnel
-glass, glass seen through glass, soft shadows and, once the mechanism rests,
-path-traced caustics on the bench.
+glass, glass seen through glass, soft coloured shadows and, once the mechanism
+rests, path-traced global illumination.
 
 Two renderers share the scene, and the application picks the one that suits
 the moment:
@@ -25,8 +25,8 @@ the moment:
   on its own, nothing has to converge, so moving parts stay clean.
 - **Once it is paused: Monte Carlo path tracing** with an SVGF-style denoiser.
   The image converges over a few seconds, and what ray tracing cannot compute
-  appears: light focused through the gear teeth, indirect light, colour
-  bleeding.
+  appears: the soft light of the ceiling panels, indirect light, colour
+  bleeding - and, as an option, true caustics through the gear teeth.
 
 Zero external dependencies beyond the Vulkan SDK itself: the window and the
 toolbar are raw Win32 and all math is inline (no GLFW, no ImGui, no GLM).
@@ -54,6 +54,7 @@ toolbar are raw Win32 and all math is inline (no GLFW, no ImGui, no GLM).
 | **M** | Next variant (planetary gearset: which member is held) |
 | **T** | Renderer: auto, ray tracing, path tracing |
 | **D** | Denoiser on / off (path tracer) |
+| **C** | True caustics on / off (path tracer) |
 | Mouse drag | Orbit the camera |
 | Mouse wheel | Zoom |
 | Esc | Quit |
@@ -133,19 +134,28 @@ drift apart however long the animation runs.
   so their sum is exact. Deeper in the chain the ray only refracts. No
   decision along a path is random, so glass seen through glass is clean
   without temporal accumulation - which is what an animated scene needs.
-- **Transmissive shadows (ray tracer)** - Whitted ray tracing has no
-  caustics, so glass would cast the same black shadow as steel. Glass and
-  opaque instances answer to different TLAS instance mask bits: a shadow ray
-  first asks for opaque occluders only, then for the nearest glass part, whose
-  tint colours the light.
+- **A ray budget fit for a closed room (ray tracer)** - per sample one
+  primary ray and one shadow ray where the path ends; the frame's samples
+  together cover the lamp's disc, so the penumbra is as smooth as with several
+  shadow rays per hit. Mirror reflections are dealt like the glass split: a
+  tile reflecting 5 % gets a reflection ray from a few samples, not from all of
+  them, and paths that can no longer change the pixel are dropped.
+- **Transmissive shadows** - following light through glass properly means
+  finding caustic paths, which no shadow ray can do, so glass would cast the
+  same black shadow as steel. Instead a shadow ray that meets glass picks up
+  its tint, as if the light went straight through one pane. Usually this is a
+  single ray: only when glass is in the way does a second one (TLAS instance
+  mask: opaque parts only) check what lies behind it.
 - **Path tracing with global illumination** - cosine-weighted diffuse
-  bounces, next event estimation toward the lamp's bulb combined with BSDF
-  sampling by multiple importance sampling (power heuristic), Russian
-  roulette, ACES tone mapping. The ceiling panels are large emitters that the
-  paths find on their own; the room is closed, so all fill light is real
-  bounce light. Here light really travels through the glass, so the shadows of
-  the ray tracer are replaced by refractive caustics as the accumulation
-  converges.
+  bounces, Russian roulette, ACES tone mapping. Both the lamp's bulb and the
+  ceiling panels are sampled directly (next event estimation), each combined
+  with BSDF sampling by multiple importance sampling (power heuristic); the
+  room is closed, so all fill light is real bounce light.
+- **Caustics on demand (path tracer)** - by default light passes through glass
+  as a transmissive shadow, which converges quickly. With caustics on
+  (`C`), shadow rays stop at glass and the paths have to find the bulb through
+  it themselves: physically right - light focused by the gear teeth - and
+  noisy for much longer.
 - **SVGF-style a-trous denoiser** - four iterations of an edge-avoiding
   wavelet filter guided by the primary hit's normal and depth, on radiance
   demodulated by the primary-hit albedo (tiles and breadboard holes stay
@@ -187,8 +197,9 @@ where the application looks for them first (then in the working directory).
 Debug builds open a console and enable the Khronos validation layer when it is
 installed.
 
-Quality and cost are set in `src/config.h`: `SAMPLES_PER_FRAME` (24) and
-`MAX_PATH_LENGTH` (12). Lower the sample count on weaker GPUs.
+Quality and cost are set in `src/config.h`: `RT_SAMPLES_PER_FRAME` (12),
+`PT_SAMPLES_PER_FRAME` (6) and `MAX_PATH_LENGTH` (12). Lower the sample counts
+on weaker GPUs (multiples of 3; the ray tracer needs at least 6).
 
 ## Source layout
 

@@ -26,6 +26,10 @@ struct FrameUniforms {
     Float4 lightColor{};   // rgb = tint, w = emitted radiance (HDR)
     UInt4  frame{};        // x = accumulated frame index (0 = restart), y = free-running frame,
                            // z = samples per pixel and frame, w = max path length
+    Float4 panelRect[2]{}; // ceiling panels: (x0, z0, x1, z1) each
+    Float4 panel{};        // x = height (world y), y = area of one panel, z = panel count
+    Float4 panelColor{};   // rgb = tint, w = emitted radiance (HDR)
+    UInt4  options{};      // x = 1: true caustics in the path tracer (see raygen_pt.rgen)
 };
 
 // shaders/closesthit.rchit: struct ObjData. Indexed by gl_InstanceCustomIndexEXT.
@@ -44,7 +48,7 @@ struct DenoisePC {
 };
 
 static_assert(sizeof(Vertex)        == 32,  "Vertex must match the std430 layout (two vec4)");
-static_assert(sizeof(FrameUniforms) == 176, "FrameUniforms must match the std140 block");
+static_assert(sizeof(FrameUniforms) == 256, "FrameUniforms must match the std140 block");
 static_assert(sizeof(GpuObj)        == 48,  "GpuObj must match ObjData (three 16-byte rows)");
 static_assert(sizeof(DenoisePC)     == 12,  "DenoisePC must match the push_constant block in atrous.comp");
 

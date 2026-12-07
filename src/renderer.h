@@ -32,6 +32,7 @@ struct FrameDesc {
     bool   sceneChanged        = false;         // parts moved: rewrite the instances and rebuild the TLAS
     bool   restartAccumulation = false;         // anything changed since the last frame
     bool   denoise             = true;          // filter the path-traced image
+    bool   caustics            = false;         // path tracer: light through glass as true caustics
 };
 
 // =============================================================================

@@ -601,7 +601,13 @@ void Renderer::writeUniforms(const FrameDesc& frame) {
         .projInverse = OrbitCamera::projInverse(),
         .light       = { LIGHT_POS.x, LIGHT_POS.y, LIGHT_POS.z, LIGHT_RADIUS },
         .lightColor  = { LIGHT_COLOR.x, LIGHT_COLOR.y, LIGHT_COLOR.z, LIGHT_EMISSION },
-        .frame       = { accumFrame_, totalFrame_, SAMPLES_PER_FRAME, MAX_PATH_LENGTH },
+        .frame       = { accumFrame_, totalFrame_,
+                         frame.mode == RenderMode::PathTracing ? PT_SAMPLES_PER_FRAME : RT_SAMPLES_PER_FRAME, MAX_PATH_LENGTH },
+        .panelRect   = { Float4{ PANEL_X[0], PANEL_Z, PANEL_X[0] + PANEL_WIDTH, PANEL_Z + PANEL_LENGTH },
+                         Float4{ PANEL_X[1], PANEL_Z, PANEL_X[1] + PANEL_WIDTH, PANEL_Z + PANEL_LENGTH } },
+        .panel       = { PANEL_Y, PANEL_WIDTH * PANEL_LENGTH, 2.0f, 0.0f },
+        .panelColor  = { PANEL_COLOR.x, PANEL_COLOR.y, PANEL_COLOR.z, PANEL_EMISSION },
+        .options     = { frame.caustics ? 1u : 0u, 0, 0, 0 },
     };
     std::memcpy(ubo_.mapped, &data, sizeof(data));
 }

@@ -28,6 +28,7 @@ enum ControlId : int {
     ID_VARIANT        = 230,
     ID_RENDERER       = 231,
     ID_DENOISER       = 232,
+    ID_CAUSTICS       = 233,
 };
 
 // Which renderer draws the frame. Auto plays to the strengths of both: ray
@@ -61,7 +62,8 @@ private:
     HWND  hwnd_     = nullptr;   // main window (hosts the toolbar)
     HWND  viewHwnd_ = nullptr;   // child window the swapchain presents into
     HFONT font_     = nullptr;   // toolbar font
-    HWND  pauseButton_ = nullptr, variantButton_ = nullptr, rendererButton_ = nullptr, denoiserButton_ = nullptr;
+    HWND  pauseButton_ = nullptr, variantButton_ = nullptr, rendererButton_ = nullptr, denoiserButton_ = nullptr,
+          causticsButton_ = nullptr;
     bool  quit_ = false;
     std::exception_ptr pendingError_;   // thrown inside a window procedure, rethrown by the main loop
 
@@ -83,6 +85,7 @@ private:
     RendererChoice choice_   = RendererChoice::Auto;
     RenderMode     lastMode_ = RenderMode::RayTracing;
     bool denoise_    = true;
+    bool caustics_   = false;  // path tracer: true caustics instead of transmissive shadows
     bool sceneDirty_ = true;   // parts moved: instances and TLAS need a rebuild
     bool resetAccum_ = true;   // restart temporal accumulation next frame
 
@@ -118,6 +121,7 @@ private:
     void nextVariant();
     void nextRenderer();
     void toggleDenoiser();
+    void toggleCaustics();
 
     // =========================================================================
     //  app_window.cpp

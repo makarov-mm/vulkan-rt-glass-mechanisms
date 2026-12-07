@@ -45,9 +45,10 @@ public:
         surface({ ROOM_X, FLOOR_Y, ROOM_Z0 }, { 0, 0, d }, { 0, h, 0 }, { -1, 0, 0 }, wall);
 
         // Two ceiling light panels along the room.
-        const Part panel{ .color = { 1.00f, 0.98f, 0.95f }, .material = Material::Panel, .emission = PANEL_EMISSION };
-        for (const float x : { -22.0f, 10.0f })
-            surface({ x, CEILING_Y - 0.1f, -28.0f }, { 12, 0, 0 }, { 0, 0, 46 }, { 0, -1, 0 }, panel);
+        // (The path tracer samples them directly: their placement lives in config.h.)
+        const Part panel{ .color = PANEL_COLOR, .material = Material::Panel, .emission = PANEL_EMISSION };
+        for (const float x : PANEL_X)
+            surface({ x, PANEL_Y, PANEL_Z }, { PANEL_WIDTH, 0, 0 }, { 0, 0, PANEL_LENGTH }, { 0, -1, 0 }, panel);
     }
 
     void bench() {
