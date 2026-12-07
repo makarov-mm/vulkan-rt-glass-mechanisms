@@ -1,0 +1,155 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+
+// Whitted-style ray tracing: the renderer used while the mechanism runs.
+// Direct light with soft shadows, perfect mirror reflection and dispersive
+// glass; global illumination is replaced by a constant ambient term. Every
+// frame is complete on its own -- nothing has to converge -- which is what
+// keeps moving parts clean.
+
+#include "raygen_common.glsl"
+
+const int   SHADOW_SAMPLES = 4;      // per diffuse hit: smooth penumbra within one frame
+
+// Whitted's stand-in for global illumination: a constant fill, here a little
+// stronger from above -- where the ceiling panels are -- than from below.
+float ambient(vec3 N) { return mix(0.20, 0.46, 0.5 + 0.5 * N.y); }
+
+// Whitted ray tracing has no caustics: light focused through glass never
+// arrives, so glass would cast the same black shadow as steel. The classic
+// stand-in is a transmissive shadow: a shadow ray that meets glass picks up
+// its tint, as if it went straight through one pane. (The path tracer needs
+// no such trick: there the light really travels through and focuses.)
+const float PANE_LOSS = 0.80;        // Fresnel loss and the light refracted away
+
+// Direct light from the spherical area light at P (surface normal N): the
+// irradiance factor per channel, already scaled by the light's radiance.
+// Clobbers `payload`.
+vec3 directLight(vec3 P, vec3 N, inout uint seed) {
+    vec3  toLight = ubo.light.xyz - P;
+    float dist    = length(toLight);
+    // Inside or touching the lamp (a part reaching into it) there is no
+    // shadow segment to trace: tmax would fall below tmin. Same as the
+    // path tracer's next event estimation.
+    if (dist <= ubo.light.w * 1.01) return vec3(0.0);
+    vec3  Lc      = toLight / dist;
+    float sinMax  = clamp(ubo.light.w / dist, 0.0, 0.999);
+    float cosMax  = sqrt(1.0 - sinMax * sinMax);
+    float tmax    = dist - ubo.light.w * 1.001;
+
+    vec3 visible = vec3(0.0);
+    for (int i = 0; i < SHADOW_SAMPLES; ++i) {
+        // Azimuth stratified over the samples: even coverage of the light disc,
+        // less penumbra grain from frame to frame.
+        float u1 = rnd(seed);
+        float u2 = (float(i) + rnd(seed)) / float(SHADOW_SAMPLES);
+        vec3  Ls = sampleCone(Lc, cosMax, u1, u2);
+        if (traceShadow(P, Ls, tmax, MASK_OPAQUE) > 0.5) continue;
+
+        // Nothing opaque in the way; the nearest glass part, if any, tints
+        // the light (in and out of one pane: two surface crossings).
+        vec3 through = vec3(1.0);
+        traceClosest(P, Ls, tmax, MASK_GLASS);
+        if (payload.t >= 0.0) {
+            vec3 tint = glassTint(payload.albedo);
+            through = tint * tint * PANE_LOSS;
+        }
+        visible += max(dot(N, Ls), 0.0) * through;
+    }
+
+    // Le * Omega / pi = 2 * Le * (1 - cosMax): converts the shared emission
+    // radiance into the Whitted diffuse factor via the light's solid angle, so
+    // direct lighting matches the path tracer's next-event estimate at every
+    // distance and the two renderers differ only in what Whitted cannot
+    // compute (indirect light, caustics, colour bleeding).
+    return (visible / float(SHADOW_SAMPLES)) * 2.0 * ubo.lightColor.w * (1.0 - cosMax);
+}
+
+vec3 renderSample(inout uint seed, int sampleIdx, int spp) {
+    vec2 jitter = vec2(rnd(seed), rnd(seed)) - 0.5;
+    vec3 origin = cameraOrigin();
+    vec3 dir    = cameraDir(vec2(gl_LaunchIDEXT.xy) + 0.5 + jitter);
+
+    int   maxBounces = int(ubo.frame.w);
+    float emission   = ubo.lightColor.w;
+
+    vec3 color      = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+
+    // Hero wavelength fixed per sample (stratified), see glassScatter.
+    int  hero      = sampleIdx % 3;
+    bool dispersed = false;
+
+    // The FIRST glass surface splits the light into a reflected and a
+    // refracted share. Whitted would trace both rays; here the frame's samples
+    // are dealt between the two instead: of the `strata` samples each hero
+    // channel gets, a fixed number follow the reflection and the rest the
+    // refraction, weighted so their sum is exact. No random choice is
+    // involved, so the split is free of noise within a single frame.
+    float strata    = float(max(spp / 3, 1));
+    float stratum   = float(sampleIdx / 3);
+    bool  fresFresh = true;
+
+    float pathLen = 0.0;
+    int bounce;
+    for (bounce = 0; bounce <= maxBounces; ++bounce) {
+        traceClosest(origin, dir);
+        if (payload.t < 0.0) { color += throughput * ROOM_GLOW; break; }
+
+        pathLen += payload.t;
+        vec3 N   = normalize(payload.normal);
+        int  mat = int(payload.matId + 0.5);
+
+        // The emitters themselves: the bulb at the shared emission level (ACES
+        // rolls it off to white), the ceiling panels at their own.
+        if (mat == MAT_LAMP)  { color += throughput * payload.albedo * emission; break; }
+        if (mat == MAT_PANEL) { color += throughput * payload.albedo * payload.reflectivity; break; }
+
+        if (mat == MAT_GLASS) {
+            if (fresFresh && strata > 1.5) {
+                float fres     = glassFresnel(N, dir);
+                float nReflect = clamp(floor(fres * strata + 0.5), 1.0, strata - 1.0);
+                bool  reflects = stratum < nReflect;
+                throughput *= reflects ? fres * strata / nReflect
+                                       : (1.0 - fres) * strata / (strata - nReflect);
+                glassScatter(N, hero, true, reflects ? 0.0 : 1.0, origin, dir, throughput, dispersed);
+            } else {
+                // Deeper in the chain the ray only refracts (the reflected
+                // share is dropped): glass seen through glass stays clean.
+                glassScatter(N, hero, false, 0.0, origin, dir, throughput, dispersed);
+            }
+            fresFresh = false;
+            continue;
+        }
+
+        // ---- Solid: direct light + ambient, optional mirror bounce ----
+        // (directLight traces rays of its own: take what is needed from the payload first.)
+        vec3  albedo = surfaceAlbedo(N, dir, pathLen);
+        float refl   = payload.reflectivity;
+        vec3  P      = payload.hitPos + N * EPS;
+        // Direct light carries the lamp tint; the ambient stand-in stays neutral.
+        vec3  local  = albedo * (vec3(ambient(N)) + directLight(P, N, seed) * ubo.lightColor.rgb);
+
+        color += throughput * local * (1.0 - refl);
+        if (refl <= 0.001) break;
+
+        throughput *= refl;
+        dir    = reflect(dir, N);
+        origin = P;
+    }
+
+    // Out of bounces inside a specular chain (thick or stacked glass): dropping
+    // the path leaves black dirt; ending in the room's mean radiance is
+    // slightly biased but clean.
+    if (bounce > maxBounces) color += throughput * ROOM_GLOW;
+
+    return color;
+}
+
+void main() {
+    vec3  color = renderPixel();
+    ivec2 pix   = ivec2(gl_LaunchIDEXT.xy);
+    vec3  accum = accumulate(pix, color, primaryHitPos(), 0.0);
+    imageStore(outImage, pix, vec4(toDisplay(accum), 1.0));
+}

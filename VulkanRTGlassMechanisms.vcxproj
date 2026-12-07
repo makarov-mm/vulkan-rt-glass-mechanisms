@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{0418031D-2063-454E-B633-3C254B097F86}</ProjectGuid>
+    <RootNamespace>VulkanRTGlassMechanisms</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <!-- ProjectDir, not SolutionDir: SolutionDir is undefined when the project is built on its own. -->
+    <OutDir>$(ProjectDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Configuration)\</IntDir>
+    <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <AdditionalOptions>/utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(VULKAN_SDK)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>vulkan-1.lib;comctl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PreBuildEvent>
+      <Command>call "$(ProjectDir)compile_shaders.bat"</Command>
+      <Message>Compiling shaders to SPIR-V...</Message>
+    </PreBuildEvent>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)shaders" mkdir "$(OutDir)shaders"
+xcopy /Y /D "$(ProjectDir)shaders\*.spv" "$(OutDir)shaders\"</Command>
+      <Message>Copying shaders next to the executable...</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\app.cpp" />
+    <ClCompile Include="src\app_window.cpp" />
+    <ClCompile Include="src\camera.cpp" />
+    <ClCompile Include="src\environment.cpp" />
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\mat3.cpp" />
+    <ClCompile Include="src\mechanisms.cpp" />
+    <ClCompile Include="src\mesh_builder.cpp" />
+    <ClCompile Include="src\presenter.cpp" />
+    <ClCompile Include="src\profiles.cpp" />
+    <ClCompile Include="src\renderer.cpp" />
+    <ClCompile Include="src\vk_context.cpp" />
+    <ClCompile Include="src\vk_utils.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\app.h" />
+    <ClInclude Include="src\camera.h" />
+    <ClInclude Include="src\config.h" />
+    <ClInclude Include="src\cxx26.h" />
+    <ClInclude Include="src\environment.h" />
+    <ClInclude Include="src\gpu_types.h" />
+    <ClInclude Include="src\mat3.h" />
+    <ClInclude Include="src\mat4.h" />
+    <ClInclude Include="src\mechanism.h" />
+    <ClInclude Include="src\mesh_builder.h" />
+    <ClInclude Include="src\platform.h" />
+    <ClInclude Include="src\presenter.h" />
+    <ClInclude Include="src\profiles.h" />
+    <ClInclude Include="src\renderer.h" />
+    <ClInclude Include="src\vec3.h" />
+    <ClInclude Include="src\vk_context.h" />
+    <ClInclude Include="src\vk_utils.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\atrous.comp" />
+    <None Include="shaders\closesthit.rchit" />
+    <None Include="shaders\display.glsl" />
+    <None Include="shaders\miss.rmiss" />
+    <None Include="shaders\payload.glsl" />
+    <None Include="shaders\raygen_common.glsl" />
+    <None Include="shaders\raygen_pt.rgen" />
+    <None Include="shaders\raygen_rt.rgen" />
+    <None Include="shaders\shadow.rmiss" />
+    <None Include="compile_shaders.bat" />
+    <None Include="README.md" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
